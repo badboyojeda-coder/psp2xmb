@@ -589,6 +589,11 @@ static int wequal_ci(const wchar_t *a, const wchar_t *b) {
     }
 }
 
+#define CAT_GAMEPORTS 5
+#define CAT_NETWORK 6
+#define CAT_UTILITIES 7
+#define CAT_EMULATORS 8
+
 /* XMB category of a system app, from its (English) name */
 static int system_cat(const wchar_t *t) {
     if (wcontains(t, "troph")) return 4; /* Trophy Collection: Game, on top (PS3) */
@@ -617,10 +622,6 @@ static int count_dirs(const char *base) {
 
 /* where an installed app goes by default (the user's Move to wins): emulators
  * and utilities by name or title ID, everything else Game */
-#define CAT_GAMEPORTS 5
-#define CAT_NETWORK 6
-#define CAT_UTILITIES 7
-#define CAT_EMULATORS 8
 static int homebrew_cat(const char *id, const wchar_t *t) {
     static const char *const emu[] = {"retroarch", "adrenaline", "mgba", "gpsp", "ppsspp", "daedalus", "emu", "snes",
                                       "pcsx", "fceu", "gambatte", "yabause", "scummvm", "mame", "fba", "neogeo",
