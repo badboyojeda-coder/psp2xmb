@@ -35,6 +35,14 @@ jobs:
             cp "$VITASDK"/arm-vita-eabi/lib/libScePaf*.a .toolchain/paf-install/lib/ 2>/dev/null || true
           fi
 
+      - name: Inspect PAF text API
+        run: |
+          INC="$VITASDK/arm-vita-eabi/include"
+          echo "===== PAF HEADER FILES ====="
+          find "$INC/paf" -type f | head -100
+          echo "===== TEXT AND WIDGET DECLARATIONS ====="
+          grep -RniE 'class Text|struct Text|class Widget|SetString|SetColor|SetPos|CreateChild|AddChild|SetParent|SetOrder|SetZ|shadow' "$INC/paf" "$INC/paf.h" 2>/dev/null | head -240 || true
+
       - name: Build
         run: |
           export PATH=$PWD/.toolchain/psp2cxml-tool/mbuild:$PATH
