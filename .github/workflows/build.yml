@@ -42,6 +42,14 @@ jobs:
           find "$INC/paf" -type f | head -100
           echo "===== TEXT AND WIDGET DECLARATIONS ====="
           grep -RniE 'class Text|struct Text|class Widget|SetString|SetColor|SetPos|CreateChild|AddChild|SetParent|SetOrder|SetZ|shadow' "$INC/paf" "$INC/paf.h" 2>/dev/null | head -240 || true
+          echo "===== TEXT CLASS ====="
+          sed -n '35,150p' "$INC/paf/widget/w_text.h"
+          echo "===== WIDGET CLASS ====="
+          sed -n '185,300p' "$INC/paf/widget/core/widget.h"
+          echo "===== WIDGET METHODS ====="
+          sed -n '430,590p' "$INC/paf/widget/core/widget.h"
+          echo "===== CHILD AND LAYER METHODS ====="
+          grep -nE -B 3 -A 5 'Create|AddChild|Insert|Attach|GetChild|SetParent|SetOrder|SetZ|SetLayer|SetVisible' "$INC/paf/widget/core/widget.h" "$INC/paf/widget/factory.h" || true
 
       - name: Build
         run: |
