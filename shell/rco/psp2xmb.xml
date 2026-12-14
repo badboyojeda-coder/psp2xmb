@@ -30,29 +30,32 @@
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_4">
           <layout_hint size="96, 96" />
         </plane>
-        <plane style="xmb_style_icon" texture="tex_cat_network" id="xmb_cat_5">
+        <plane style="xmb_style_icon" texture="tex_cat_gameports" id="xmb_cat_5">
           <layout_hint size="96, 96" />
         </plane>
-        <plane style="xmb_style_icon" texture="tex_cat_utilities" id="xmb_cat_6">
+        <plane style="xmb_style_icon" texture="tex_cat_network" id="xmb_cat_6">
           <layout_hint size="96, 96" />
         </plane>
-        <plane style="xmb_style_icon" texture="tex_cat_emulators" id="xmb_cat_7">
+        <plane style="xmb_style_icon" texture="tex_cat_utilities" id="xmb_cat_7">
           <layout_hint size="96, 96" />
         </plane>
-        <!-- custom category slot 1: the code gives it a built-in category's texture -->
-        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_8">
+        <plane style="xmb_style_icon" texture="tex_cat_emulators" id="xmb_cat_8">
           <layout_hint size="96, 96" />
         </plane>
-        <!-- custom category slot 2: the code gives it a built-in category's texture -->
+        <!-- custom category slot 1 -->
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_9">
           <layout_hint size="96, 96" />
         </plane>
-        <!-- custom category slot 3: the code gives it a built-in category's texture -->
+        <!-- custom category slot 2 -->
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_10">
           <layout_hint size="96, 96" />
         </plane>
-        <!-- custom category slot 4: the code gives it a built-in category's texture -->
+        <!-- custom category slot 3 -->
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_11">
+          <layout_hint size="96, 96" />
+        </plane>
+        <!-- custom category slot 4 -->
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_12">
           <layout_hint size="96, 96" />
         </plane>
         <!-- Step 3: soft glow behind the selected item's icon (code places it) -->
@@ -344,6 +347,7 @@
     <texture src="texture/cat_music.gxt" type="texture/gxt" id="tex_cat_music" />
     <texture src="texture/cat_video.gxt" type="texture/gxt" id="tex_cat_video" />
     <texture src="texture/cat_game.gxt" type="texture/gxt" id="tex_cat_game" />
+    <texture src="texture/cat_gameports.gxt" type="texture/gxt" id="tex_cat_gameports" />
     <texture src="texture/cat_network.gxt" type="texture/gxt" id="tex_cat_network" />
     <texture src="texture/cat_utilities.gxt" type="texture/gxt" id="tex_cat_utilities" />
     <texture src="texture/cat_emulators.gxt" type="texture/gxt" id="tex_cat_emulators" />

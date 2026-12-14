@@ -167,9 +167,9 @@ extern "C" void xs_stage(const char *step) {
 
 static Plugin *s_plugin;
 static ui::Scene *s_page;
-#define NCAT_FIXED 8 /* Settings Photo Music Video Game Network Utilities Emulators
-                      (indices stay put: categories.txt stores them) */
-#define NCAT 12 /* + 4 custom category slots (8..11), stored as '0' + index */
+#define NCAT_FIXED 9 /* Settings Photo Music Video Game Gameports Network Utilities Emulators
+                      /* category indices are migrated when loading old settings */
+#define NCAT 13 /* + 4 custom category slots (9..12), stored as '0' + index */
 static ui::Widget *s_cat[NCAT];
 static intrusive_ptr<graph::Surface> *s_cat_lo; /* the rco's 64 px category textures, NCAT_FIXED of them (cat_hd_update) */
 static ui::Text *s_label;
@@ -177,7 +177,7 @@ static ui::Widget *volatile s_home; /* SceShell's home scene */
 static int s_bubbles_hidden;
 static int s_selected = 4; /* Game */
 
-static const wchar_t *const k_cat_names[NCAT_FIXED] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities", L"Emulators"};
+static const wchar_t *const k_cat_names[NCAT_FIXED] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Gameports", L"Network", L"Utilities", L"Emulators"};
 /* categories the user hid (XMB Settings); Settings and Game always stay */
 static char s_cat_hidden[NCAT];
 /* custom categories (XMB Settings > Custom categories): slots 8..11, there
@@ -223,7 +223,7 @@ static void read_button_assign(void) {
 /* position on the bar, counting only shown categories */
 /* the user's category order (XMB Settings > Arrange categories): rank =
  * place on the bar, saved as "order 01234567" */
-static uint8_t s_cat_rank[NCAT] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+static uint8_t s_cat_rank[NCAT] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 static int cat_vpos(int c) {
     int v = 0;
     for (int i = 0; i < NCAT; i++) v += i != c && !cat_off(i) && s_cat_rank[i] < s_cat_rank[c];
@@ -247,7 +247,7 @@ static float s_cat_slide[NCAT]; /* swap animation: offset in bar steps, eased to
 static uint64_t s_swap_t;
 static void arrange_begin(void);
 static void w_cat_ascii(wchar_t *d, int n, const char *a);
-static const char *const k_cat_names_a[NCAT_FIXED] = {"Settings", "Photo", "Music", "Video", "Game", "Network", "Utilities", "Emulators"};
+static const char *const k_cat_names_a[NCAT_FIXED] = {"Settings", "Photo", "Music", "Video", "Game", "Gameports", "Network", "Utilities", "Emulators"};
 static const char *cat_name(int c) { return c >= 0 && c < NCAT_FIXED ? k_cat_names_a[c] : cat_exists(c) ? s_ucat_name[c - NCAT_FIXED] : "?"; }
 
 /* XMB geometry from the PS3's own (firmware / RPCS3-measured values, as
@@ -596,7 +596,7 @@ static int system_cat(const wchar_t *t) {
     if (wcontains(t, "photo") || wcontains(t, "camera")) return 1;
     if (wcontains(t, "music")) return 2;
     if (wcontains(t, "video") || wcontains(t, "tv") || wcontains(t, "movie")) return 3;
-    return 5; /* store, browser, friends, messages...: Network, as on the PS3 */
+    return CAT_NETWORK; /* store, browser, friends, messages...: Network */
 }
 
 static int s_ux0_dirs; /* folders in ux0:app at the last scan */
@@ -617,8 +617,10 @@ static int count_dirs(const char *base) {
 
 /* where an installed app goes by default (the user's Move to wins): emulators
  * and utilities by name or title ID, everything else Game */
-#define CAT_UTILITIES 6
-#define CAT_EMULATORS 7
+#define CAT_GAMEPORTS 5
+#define CAT_NETWORK 6
+#define CAT_UTILITIES 7
+#define CAT_EMULATORS 8
 static int homebrew_cat(const char *id, const wchar_t *t) {
     static const char *const emu[] = {"retroarch", "adrenaline", "mgba", "gpsp", "ppsspp", "daedalus", "emu", "snes",
                                       "pcsx", "fceu", "gambatte", "yabause", "scummvm", "mame", "fba", "neogeo",
@@ -626,6 +628,11 @@ static int homebrew_cat(const char *id, const wchar_t *t) {
     static const char *const util[] = {"vitashell", "autoplugin", "pkgj", "neovitadb", "yamt", "shell", "ftp",
                                        "downloader", "manager", "plugin", "tool", "installer", "backup", "checkpoint",
                                        "savemgr", "account", "browser", "explorer", NULL};
+    if (!sceClibStrncmp(id, "RE4GC0001", 9) ||
+        !sceClibStrncmp(id, "NFSUG1VTA", 9) ||
+        !sceClibStrncmp(id, "PVZ2VITA1", 9) ||
+        !sceClibStrncmp(id, "KOFA00001", 9))
+        return CAT_GAMEPORTS;
     if (!sceClibStrncmp(id, "RETROVITA", 9) || !sceClibStrncmp(id, "PSPEMUCFW", 9) || !sceClibStrncmp(id, "RETROLNCR", 9))
         return CAT_EMULATORS;
     for (int i = 0; emu[i]; i++)
@@ -696,27 +703,42 @@ static void load_user_cats(void) {
     Scratch s(16384);
     char *buf = s.p;
     if (read_file(CATS_PATH, s) <= 0) return;
+
+    int version2 = 0;
+    for (char *l = buf; *l;) {
+        char *e = l;
+        while (*e && *e != '\n') e++;
+        if (sceClibStrncmp(l, "# catver 2", 10) == 0) version2 = 1;
+        l = *e ? e + 1 : e;
+    }
+
     int applied = 0;
     for (char *l = buf; *l;) {
         char *e = l;
         while (*e && *e != '\n') e++;
-        if (e - l >= 11 && l[9] == ' ' && ((l[10] >= '0' && l[10] < '0' + NCAT) || l[10] == 'h'))
-            for (int i = 0; i < s_app_count; i++)
+
+        if (e - l >= 11 && l[9] == ' ' &&
+            ((l[10] >= '0' && l[10] < '0' + NCAT) || l[10] == 'h')) {
+            int cat = l[10] == 'h' ? -1 : l[10] - '0';
+            if (!version2 && cat >= 5 && cat <= 11) cat++;
+
+            for (int i = 0; i < s_app_count; i++) {
                 if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) {
                     if (l[10] == 'h') {
                         s_apps[i].hidden = 1;
-                    } else if (cat_exists(l[10] - '0')) { /* a deleted custom category: default place */
-                        s_apps[i].user_cat = (char)(l[10] - '0');
-                        s_apps[i].cat = s_apps[i].user_cat;
+                    } else if (cat >= 0 && cat < NCAT && cat_exists(cat)) {
+                        s_apps[i].user_cat = (char)cat;
+                        s_apps[i].cat = cat;
                     }
                     applied++;
                     break;
                 }
+            }
+        }
         l = *e ? e + 1 : e;
     }
     xs_log("categories.txt: %d apps placed", applied);
 }
-
 /* user: own names, ux0:data/psp2xmb/names.txt, one line per app:
  * "<TITLEID>=<name>" (UTF-8, e.g. PSPEMU007=Policenauts). Read with
  * categories.txt in the same scan; apps.bin keeps the real titles. */
@@ -749,29 +771,49 @@ static void save_user_cats(void) {
     char *old = so.p, *out = sout.p;
     int on = 0;
     if (read_file(CATS_PATH, so) < 0) old[0] = 0;
+
+    int version2 = 0;
     for (char *l = old; *l;) {
         char *e = l;
         while (*e && *e != '\n') e++;
+        if (sceClibStrncmp(l, "# catver 2", 10) == 0) version2 = 1;
+        l = *e ? e + 1 : e;
+    }
+
+    on = sceClibSnprintf(out, sout.n, "# catver 2\n");
+
+    for (char *l = old; *l;) {
+        char *e = l;
+        while (*e && *e != '\n') e++;
+
         int installed = 0;
         for (int i = 0; i < s_app_count && e - l >= 9; i++)
             if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) installed = 1;
-        if (!installed && e - l >= 11 && on + (e - l) + 2 < sout.n) {
-            sceClibMemcpy(out + on, l, e - l);
-            on += (int)(e - l);
+
+        if (sceClibStrncmp(l, "# catver 2", 10) != 0 &&
+            !installed && e - l >= 11 && on + (e - l) + 2 < sout.n) {
+            int len = (int)(e - l);
+            sceClibMemcpy(out + on, l, len);
+            if (!version2 && out[on + 9] == ' ' &&
+                out[on + 10] >= '5' && out[on + 10] <= '0' + 11)
+                out[on + 10]++;
+            on += len;
             out[on++] = '\n';
         }
         l = *e ? e + 1 : e;
     }
+
     for (int i = 0; i < s_app_count; i++) {
         if (s_apps[i].system == 2) continue;
         if (s_apps[i].user_cat >= 0 && on + 14 < sout.n)
-            on += sceClibSnprintf(out + on, sout.n - on, "%s %c\n", s_apps[i].id, (char)('0' + s_apps[i].user_cat)); /* one char: 10, 11 too */
-        if (s_apps[i].hidden && on + 14 < sout.n) on += sceClibSnprintf(out + on, sout.n - on, "%s h\n", s_apps[i].id);
+            on += sceClibSnprintf(out + on, sout.n - on, "%s %c\n",
+                s_apps[i].id, (char)('0' + s_apps[i].user_cat));
+        if (s_apps[i].hidden && on + 14 < sout.n)
+            on += sceClibSnprintf(out + on, sout.n - on, "%s h\n", s_apps[i].id);
     }
     sceIoMkdir("ux0:data/psp2xmb", 0777);
     write_file(CATS_PATH, out, on);
 }
-
 /* ---------- last played: ux0:data/psp2xmb/played.txt, "<TITLEID> <order>" ---------- */
 
 #define PLAYED_PATH "ux0:data/psp2xmb/played.txt"
@@ -1205,7 +1247,7 @@ static void add_rom(const char *dir, const char *folder, const char *file) {
     a->title[t > 0 ? t : 63] = 0;
     w_copy(a->stitle, 64, a->title);
     a->system = 3;
-    a->cat = 7; /* Emulators */
+    a->cat = CAT_EMULATORS; /* Emulators */
     a->user_cat = -1;
     a->icon_failed = a->bg_failed = a->card_failed = 1; /* the placeholder icon */
     s_rom_of[i] = (short)k;
@@ -2472,7 +2514,7 @@ static void save_state(void) {
     s_state_dirty = 0;
     Scratch s(16384); /* one "A <id> <folder>" line per filed app / ROM */
     if (!s.p) return;
-    int n = sceClibSnprintf(s.p, s.n, "%d %d\n", s_selected, s_open_folder ? s_folder_ret : s_item);
+    int n = sceClibSnprintf(s.p, s.n, "%d %d\nV 2\n", s_selected, s_open_folder ? s_folder_ret : s_item);
     for (int k = 0; k < MAX_FOLDERS; k++)
         if (s_folder_name[k][0] && n + FOLDER_NAME + 16 < s.n)
             n += sceClibSnprintf(s.p + n, s.n - n, "F %d %d %s\n", k + 1, s_folder_cat[k], s_folder_name[k]);
@@ -2493,7 +2535,7 @@ static int parse_int(const char **p) {
 static int folder_create(int cat, const char *name);
 static void folders_changed(void);
 static int console_folder(int id) { /* an auto-made console folder (named after a console, in Emulators) */
-    if (id < 1 || id > MAX_FOLDERS || !s_folder_name[id - 1][0] || s_folder_cat[id - 1] != 7) return 0;
+    if (id < 1 || id > MAX_FOLDERS || !s_folder_name[id - 1][0] || s_folder_cat[id - 1] != CAT_EMULATORS) return 0;
     for (int c = 0; c < NCORES; c++)
         if (!sceClibStrncmp(s_folder_name[id - 1], k_cores[c].name, FOLDER_NAME)) return 1;
     return 0;
@@ -2511,8 +2553,8 @@ static void rom_folders(void) {
         const char *name = k_cores[s_rom_core[s_rom_of[i]]].name;
         int id = 0;
         for (int k = 0; k < MAX_FOLDERS && !id; k++)
-            if (s_folder_cat[k] == 7 && !sceClibStrncmp(s_folder_name[k], name, FOLDER_NAME)) id = k + 1;
-        if (!id) id = folder_create(7, name), made += id != 0;
+            if (s_folder_cat[k] == CAT_EMULATORS && !sceClibStrncmp(s_folder_name[k], name, FOLDER_NAME)) id = k + 1;
+        if (!id) id = folder_create(CAT_EMULATORS, name), made += id != 0;
         if (id) s_folder_id[i] = (uint8_t)id;
     }
     for (int k = 1; k <= MAX_FOLDERS; k++) { /* console folders left empty (Arcade after p28) go */
@@ -2525,7 +2567,7 @@ static void rom_folders(void) {
     if (s_roms_on) return;
     /* ROMs off: their console folders go when empty */
     for (int k = 0; k < MAX_FOLDERS; k++) {
-        if (!s_folder_name[k][0] || s_folder_cat[k] != 7) continue;
+        if (!s_folder_name[k][0] || s_folder_cat[k] != CAT_EMULATORS) continue;
         int console = 0, used = 0;
         for (int c = 0; c < ROM_CONSOLES; c++) console |= !sceClibStrncmp(s_folder_name[k], k_cores[c].name, FOLDER_NAME);
         for (int i = 0; i < s_app_count && !used; i++) used = s_folder_id[i] == k + 1;
@@ -2540,18 +2582,25 @@ static void load_state(void) {
     int c = parse_int(&b);
     if (*b == ' ') b++;
     int it = parse_int(&b);
+    int state_v2 = 0;
+    for (const char *l = b; *l; l++)
+        if (sceClibStrncmp(l, "V 2", 3) == 0) state_v2 = 1;
+    if (!state_v2 && c >= 5 && c <= 11) c++;
     /* folders and their apps (lines after the first) */
     sce_paf_memset(s_folder_id, 0, sizeof s_folder_id);
     sce_paf_memset(s_folder_name, 0, sizeof s_folder_name);
     for (const char *l = b; *l;) {
         const char *e = l;
         while (*e && *e != '\n') e++;
-        if (l[0] == 'F' && l[1] == ' ') {
+        if (l[0] == 'V' && l[1] == ' ') {
+            /* state format version */
+        } else if (l[0] == 'F' && l[1] == ' ') {
             const char *q = l + 2;
             int id = parse_int(&q);
             if (*q == ' ') q++;
             int fc = parse_int(&q);
             if (*q == ' ') q++;
+            if (!state_v2 && fc >= 5 && fc <= 11) fc++;
             if (id >= 1 && id <= MAX_FOLDERS && fc >= 0 && fc < NCAT && q < e) {
                 int k = 0;
                 for (; q + k < e && k < FOLDER_NAME - 1 && q[k] != '\r'; k++) s_folder_name[id - 1][k] = q[k];
@@ -2583,6 +2632,7 @@ static void load_state(void) {
     anim_snap(&s_item_anim, (float)s_item);
     anim_snap(&s_cat_anim, (float)cat_vpos(c));
     set_label();
+    if (!state_v2) save_state();
 }
 
 /* folder changes are saved through the debounced state write */
@@ -3106,7 +3156,7 @@ static void save_settings(void) { s_settings_dirty = 1, s_settings_t = now_us();
 static void save_settings_now(void) {
     s_settings_dirty = 0;
     char b[1024]; /* + one emu line per console, + custom categories */
-    int n = 0;
+    int n = sceClibSnprintf(b, sizeof b, "catver 2\n");
     for (int c = 0; c < NCAT; c++)
         if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %c\n", (char)('0' + c));
     if (s_start_cat < 0) n += sceClibSnprintf(b + n, sizeof b - n, "start_cat -1\n");
@@ -3144,13 +3194,25 @@ static void load_settings(void) {
     if (fd < 0) return;
     sceIoRead(fd, b, sizeof b - 1);
     sceIoClose(fd);
+    int settings_v2 = 0;
     for (char *l = b; *l; l++)
-        if (l[0] == 'h' && l[1] == 'i' && l[2] == 'd' && l[3] == 'e' && l[4] == ' ' && l[5] >= '0' && l[5] < '0' + NCAT &&
-            l[5] != '0' && l[5] != '4')
-            s_cat_hidden[l[5] - '0'] = 1;
-    for (char *l = b; *l; l++)
-        if (sceClibStrncmp(l, "start_last 0", 12) == 0) s_start_cat = 4; /* old key: Game */
-        else if (sceClibStrncmp(l, "start_cat ", 10) == 0) s_start_cat = l[10] >= '0' && l[10] < '0' + NCAT ? l[10] - '0' : -1;
+        if (sceClibStrncmp(l, "catver 2", 8) == 0) settings_v2 = 1;
+
+    for (char *l = b; *l; l++) {
+        if (sceClibStrncmp(l, "hide ", 5) == 0 && l[5] >= '0') {
+            int c = l[5] - '0';
+            if (!settings_v2 && c >= 5 && c <= 11) c++;
+            if (c > 0 && c < NCAT && c != 4) s_cat_hidden[c] = 1;
+        }
+    }
+    for (char *l = b; *l; l++) {
+        if (sceClibStrncmp(l, "start_last 0", 12) == 0) s_start_cat = 4;
+        else if (sceClibStrncmp(l, "start_cat ", 10) == 0) {
+            int c = l[10] >= '0' ? l[10] - '0' : -1;
+            if (!settings_v2 && c >= 5 && c <= 11) c++;
+            s_start_cat = c >= 0 && c < NCAT ? c : -1;
+        }
+    }
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "sfx ", 4) == 0) s_sfx_on = l[4] != '0';
     for (char *l = b; *l; l++) {
@@ -3197,21 +3259,48 @@ static void load_settings(void) {
                 s_emu[c][k] = 0;
             }
         }
-        if (sceClibStrncmp(l, "order ", 6) == 0) { /* a permutation of 0..11 (or of 0..7, older), or ignored */
+        if (sceClibStrncmp(l, "order ", 6) == 0) {
             uint8_t rk[NCAT];
             int seen = 0, ok = 1, r = 0;
-            for (; r < NCAT && ok && l[6 + r] >= '0' && l[6 + r] < '0' + NCAT; r++) {
+            int maxcat = settings_v2 ? NCAT : 12;
+
+            for (; r < maxcat && ok && l[6 + r] >= '0' &&
+                   l[6 + r] < '0' + maxcat; r++) {
                 int c = l[6 + r] - '0';
                 if (seen & (1 << c)) ok = 0;
-                else seen |= 1 << c, rk[c] = (uint8_t)r;
+                else seen |= (1 << c);
             }
-            if (ok && r == NCAT_FIXED && seen == (1 << NCAT_FIXED) - 1) /* old 8: custom slots at the end */
-                for (int c = NCAT_FIXED; c < NCAT; c++) rk[c] = (uint8_t)c;
-            if (ok && (r == NCAT || r == NCAT_FIXED) && (r == NCAT_FIXED ? seen == (1 << NCAT_FIXED) - 1 : seen == (1 << NCAT) - 1))
+
+            int valid = settings_v2
+                ? (r == NCAT && seen == (1 << NCAT) - 1)
+                : ((r == 8 || r == 12) && seen == (1 << r) - 1);
+
+            if (ok && valid) {
+                if (settings_v2) {
+                    for (int j = 0; j < r; j++)
+                        rk[l[6 + j] - '0'] = (uint8_t)j;
+                } else {
+                    int pos = 0;
+                    for (int j = 0; j < r; j++) {
+                        int oldc = l[6 + j] - '0';
+                        int newc = oldc < 5 ? oldc : oldc + 1;
+                        rk[newc] = (uint8_t)pos++;
+                        if (oldc == 4)
+                            rk[CAT_GAMEPORTS] = (uint8_t)pos++;
+                    }
+                    if (r == 8)
+                        for (int c = NCAT_FIXED; c < NCAT; c++)
+                            rk[c] = (uint8_t)pos++;
+                }
                 sceClibMemcpy(s_cat_rank, rk, NCAT);
+            }
         }
         if (sceClibStrncmp(l, "ucat ", 5) == 0 && l[6] == ' ' && l[8] == ' ') {
             int c = l[5] - '0', ic = l[7] - '0';
+            if (!settings_v2) {
+                if (c >= 8 && c <= 11) c++;
+                if (ic >= 5 && ic <= 7) ic++;
+            }
             if (c >= NCAT_FIXED && c < NCAT && ic >= 0 && ic < NCAT_FIXED && ucat_alloc()) {
                 int k = 0;
                 for (const char *q = l + 9; q[k] && q[k] != 10 && q[k] != 13 && k < UCAT_NAME - 1; k++) s_ucat_name[c - NCAT_FIXED][k] = q[k];
@@ -4134,7 +4223,7 @@ static void ucat_panel_open(int sel_cat) {
 /* where an app goes without a user choice (as the scan places it) */
 static int default_cat(int i) {
     const App *a = &s_apps[i];
-    if (a->system == 3) return 7; /* a ROM: Emulators */
+    if (a->system == 3) return CAT_EMULATORS; /* a ROM: Emulators */
     if (a->system == 2) return 0;
     return a->system ? system_cat(a->title) : homebrew_cat(a->id, a->title);
 }
@@ -5673,7 +5762,7 @@ static uint64_t s_lt_sum, s_lt_t0;
  * focus glow (16), swatches, knob, slider, row glow, panel: 236 KB from the
  * rco files, 512 - 275 at boot. Everything else psp2xmb holds a reference to
  * is counted here once each; what is left over is not ours (paf's). */
-#define RCO_TEX_KB 109 /* gxt: 8 categories 64 px DXT5 4 KB each, 3 folders 128 px 16 KB each, focus glow 4 + row glow 1, + the PNGs (24) */
+#define RCO_TEX_KB 113 /* gxt: 9 categories 64 px DXT5 4 KB each, 3 folders 128 px 16 KB each, focus glow 4 + row glow 1, + the PNGs (24) */
 static int s_cat_hd_gxt; /* the selected category's icon came from a DXT5 .gxt (1 byte a pixel) */
 static int surf_kb(graph::Surface *t) { return t ? (t->GetWidth() * t->GetHeight() * 4 + 512) >> 10 : 0; }
 static void log_pool_owners(int used_kb) {
@@ -6163,7 +6252,7 @@ static void frame(void *arg) {
 /* ---------- user theme icons ---------- */
 
 static const char *const k_theme_icons[NCAT_FIXED] = {"tex_system", "tex_photo", "tex_music",
-                                             "tex_video", "tex_game", "tex_network", "tex_utilities", "tex_emulators"};
+                                             "tex_video", "tex_game", "tex_gameports", "tex_network", "tex_utilities", "tex_emulators"};
 
 /* Texture pool: our plugin has none of its own (NULL, which crashed the
  * decoder), so use paf's shared pool, as SceShell's own plugins do. */
@@ -6950,7 +7039,7 @@ static void start_cache_thread(void) {
  * ur0:data/psp2xmb/icons/ (+36 KB, our own pool only), swapped in once the
  * bar has rested on it for 10 frames, the 64 px one put back on the old */
 static const char *const k_cat_hd[NCAT_FIXED] = {"cat_settings", "cat_photo", "cat_music", "cat_video",
-                                                 "cat_game", "cat_network", "cat_utilities", "cat_emulators"};
+                                                 "cat_game", "cat_gameports", "cat_network", "cat_utilities", "cat_emulators"};
 /* user: the rco's 64 px DXT5 focus glow, stretched ~2x, showed bands and blocks.
  * A 64 px PNG from the icons folder replaces it once, well after boot (the rco
  * stays as it is: a new glow inside the rco kept the Vita on the PS logo).

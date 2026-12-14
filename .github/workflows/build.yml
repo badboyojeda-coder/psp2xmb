@@ -23,7 +23,7 @@ jobs:
 
       - name: Toolchain (ScePaf headers, RCO compiler)
         run: |
-          apt-get update && apt-get install -y --no-install-recommends g++ patch cmake make git ca-certificates
+          apt-get update && apt-get install -y --no-install-recommends g++ patch cmake make git ca-certificates python3 python3-pip
           if [ -d .toolchain/paf-install ]; then
             cp -r .toolchain/paf-install/include/* "$VITASDK/arm-vita-eabi/include/"
             cp .toolchain/paf-install/lib/*.a "$VITASDK/arm-vita-eabi/lib/"
@@ -63,6 +63,14 @@ jobs:
           echo "===== PARENT AND CHILD IMPLEMENTATION ====="
           sed -n '630,660p' "$INC/paf/widget/core/widget.h"
           sed -n '980,1015p' "$INC/paf/widget/core/widget.h"
+
+      - name: Generate GAMEPORTS category texture
+        run: |
+          python3 -m pip install --break-system-packages Pillow numpy ispc-texcomp==1.0.1
+          python3 tools/make_gameports_gxt.py
+          test -f shell/rco/texture/cat_gameports.gxt
+          test "$(stat -c%s shell/rco/texture/cat_gameports.gxt)" -eq 4160
+          echo "GAMEPORTS GXT validated: 64x64 DXT5, 4160 bytes"
 
       - name: Build
         run: |
