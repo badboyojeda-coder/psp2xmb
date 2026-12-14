@@ -180,7 +180,7 @@ static int s_selected = 4; /* Game */
 static const wchar_t *const k_cat_names[NCAT_FIXED] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Gameports", L"Network", L"Utilities", L"Emulators"};
 /* categories the user hid (XMB Settings); Settings and Game always stay */
 static char s_cat_hidden[NCAT];
-/* custom categories (XMB Settings > Custom categories): slots 8..11, there
+/* custom categories (XMB Settings > Custom categories): slots 9..12, there
  * while named. Names on the paf heap (allocated on first use); the icon is a
  * built-in category's texture */
 #define UCATS (NCAT - NCAT_FIXED)
@@ -629,11 +629,6 @@ static int homebrew_cat(const char *id, const wchar_t *t) {
     static const char *const util[] = {"vitashell", "autoplugin", "pkgj", "neovitadb", "yamt", "shell", "ftp",
                                        "downloader", "manager", "plugin", "tool", "installer", "backup", "checkpoint",
                                        "savemgr", "account", "browser", "explorer", NULL};
-    if (!sceClibStrncmp(id, "RE4GC0001", 9) ||
-        !sceClibStrncmp(id, "NFSUG1VTA", 9) ||
-        !sceClibStrncmp(id, "PVZ2VITA1", 9) ||
-        !sceClibStrncmp(id, "KOFA00001", 9))
-        return CAT_GAMEPORTS;
     if (!sceClibStrncmp(id, "RETROVITA", 9) || !sceClibStrncmp(id, "PSPEMUCFW", 9) || !sceClibStrncmp(id, "RETROLNCR", 9))
         return CAT_EMULATORS;
     for (int i = 0; emu[i]; i++)
@@ -696,7 +691,7 @@ static void scan_dir(const char *base, int system, Scratch &sfo, int limit) {
 }
 
 /* ---------- the user's own placement: ux0:data/psp2xmb/categories.txt ---------- */
-/* one line per moved app: "<TITLEID> <category 0-7>", or "<TITLEID> h" for hidden */
+/* one line per moved app: "<TITLEID> <category 0-12>", or "<TITLEID> h" for hidden */
 
 #define CATS_PATH "ux0:data/psp2xmb/categories.txt"
 
@@ -1528,14 +1523,18 @@ static void icons_boot_check(void) {
     static const char *const f[] = {"cat_xmbsettings", "sys_settings", "sys_friends", "sys_remoteplay", "sys_store", "sys_messages",
                                     "sys_browser", "sys_photos", "sys_music", "sys_videos", "sys_calendar", "sys_email", "sys_trophies",
                                     "sys_welcomepark", "sys_near", "sys_party", "sys_contentmanager",
-                                    "cat_settings", "cat_photo", "cat_music", "cat_video", "cat_game", "cat_network", "cat_utilities", "cat_emulators"};
+                                    "cat_settings", "cat_photo", "cat_music", "cat_video", "cat_game", "cat_gameports", "cat_network", "cat_utilities", "cat_emulators"};
     char miss[200], p[64];
     int n = 0, k = 0;
     miss[0] = 0;
     for (unsigned i = 0; i < sizeof f / sizeof f[0]; i++) {
-        sceClibSnprintf(p, sizeof p, "ur0:data/psp2xmb/icons/%s.%s", f[i], i < 17 ? "png" : "gxt"); /* Sony's apps and XMB Settings: PNG (user) */
+        sceClibSnprintf(p, sizeof p, "ur0:data/psp2xmb/icons/%s.%s", f[i], i < 17 ? "png" : "gxt");
         SceIoStat st;
         if (sceIoGetstat(p, &st) >= 0) continue;
+        if (i >= 17) {
+            sceClibSnprintf(p, sizeof p, "ur0:data/psp2xmb/icons/%s.png", f[i]);
+            if (sceIoGetstat(p, &st) >= 0) continue;
+        }
         k++;
         if (n < (int)sizeof miss - 20) n += sceClibSnprintf(miss + n, sizeof miss - n, "%s%s", n ? " " : "", f[i]);
     }
@@ -7166,7 +7165,7 @@ static void open_page(void) {
     s_page->SetMetaAlpha(0.0f);
     xs_log("xmb_page: see-through until the intro (no boot flash)");
     static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5",
-                                          "xmb_cat_6", "xmb_cat_7", "xmb_cat_8", "xmb_cat_9", "xmb_cat_10", "xmb_cat_11"};
+                                          "xmb_cat_6", "xmb_cat_7", "xmb_cat_8", "xmb_cat_9", "xmb_cat_10", "xmb_cat_11", "xmb_cat_12"};
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     anim_snap(&s_cat_anim, (float)cat_vpos(s_selected));

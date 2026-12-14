@@ -38,7 +38,7 @@ target_link_libraries(psp2xmb
 vita_create_self(psp2xmb.suprx psp2xmb UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/psp2xmb.yml)
 
 find_program(PSP2CXML psp2cxml-tool REQUIRED)
-file(GLOB RCO_TEXTURES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rco/texture/*.png) # a changed texture rebuilds the rco
+file(GLOB RCO_TEXTURES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rco/texture/*.png ${CMAKE_CURRENT_SOURCE_DIR}/rco/texture/*.gxt) # a changed texture rebuilds the rco
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/psp2xmb.rco
   COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/rco/psp2xmb.xml ${CMAKE_CURRENT_BINARY_DIR}/psp2xmb.xml
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/rco/texture ${CMAKE_CURRENT_BINARY_DIR}/texture
