@@ -5745,6 +5745,7 @@ static void stack_report(void) {
            fr[1] >> 10, kb[1], fr[2] >> 10, kb[2], fr[0], fr[1], fr[2]);
 }
 static int s_mem_last[3];
+static int s_own_pool_kb = 512; /* actual configured pool capacity */
 static void log_mem(const char *tag, int force) {
     Framework *fw = Framework::Instance();
     memory::HeapAllocator *g = memory::GetGlobalHeapAllocator();
@@ -5768,7 +5769,7 @@ static void log_mem(const char *tag, int force) {
     xs_log("mem %s: paf heap %d (lowest %d, at %s) | pool own %d shared %d KB", tag, v[0], s_heap_low, s_heap_low_at, v[1], v[2]);
     if (s_heap_low < 1536) xs_log("mem: warning, paf heap went down to %d KB (at %s)", s_heap_low, s_heap_low_at);
     s_heap_low = v[0], s_heap_low_at = tag; /* the next line reports the lowest since this one */
-    if (own) log_pool_owners(512 - v[1]);
+    if (own) log_pool_owners(s_own_pool_kb - v[1]);
 }
 static uint64_t s_mem_due[2]; /* +2 s and +10 s samples after a home change */
 static uint64_t s_mem_tick;
@@ -7218,6 +7219,8 @@ static void plugin_set_param(Plugin::InitParam2 *ip) {
     int kb = pool_kb();
     xs_log("plugin defaults: surface pool %u, draw priority %d; using %d KB", (unsigned)p->surface_pool_size, (int)p->draw_priority, kb);
     if (kb > 0) p->surface_pool_size = (uint32_t)kb * 1024;
+    s_own_pool_kb = (int)(p->surface_pool_size >> 10);
+    xs_log("plugin pool: effective capacity %d KB", s_own_pool_kb);
 }
 
 static void plugin_load(void) {
