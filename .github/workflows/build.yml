@@ -50,6 +50,19 @@ jobs:
           sed -n '430,590p' "$INC/paf/widget/core/widget.h"
           echo "===== CHILD AND LAYER METHODS ====="
           grep -nE -B 3 -A 5 'Create|AddChild|Insert|Attach|GetChild|SetParent|SetOrder|SetZ|SetLayer|SetVisible' "$INC/paf/widget/core/widget.h" "$INC/paf/widget/factory.h" || true
+          echo "===== TEXT STYLE / SHADOW API ====="
+          sed -n '1,220p' "$INC/paf/graphics/text/text_style.h"
+          echo "===== TEXT OBJECT API ====="
+          sed -n '1,220p' "$INC/paf/graphics/drawobj/text_obj.h"
+          echo "===== TEXT WIDGET API ====="
+          sed -n '1,180p' "$INC/paf/widget/w_text.h"
+          echo "===== WIDGET FACTORY API ====="
+          sed -n '1,240p' "$INC/paf/widget/factory.h"
+          echo "===== SHADOW / OUTLINE REFERENCES ====="
+          grep -RniE 'ShadowColor|ShadowSize|SetShadow|shadow_color|shadow=|outline|stroke|TextStyleAttribute' shell/rco "$INC/paf/graphics" "$INC/paf/widget" 2>/dev/null | head -180 || true
+          echo "===== PARENT AND CHILD IMPLEMENTATION ====="
+          sed -n '630,660p' "$INC/paf/widget/core/widget.h"
+          sed -n '980,1015p' "$INC/paf/widget/core/widget.h"
 
       - name: Build
         run: |
