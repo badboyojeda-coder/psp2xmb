@@ -3,7 +3,7 @@ import struct
 import sys
 import numpy as np
 from PIL import Image
-import ispc_texcomp_py as texcomp
+import ispc_texcomp as texcomp
 
 ROOT = "."
 PNG = ROOT + "/shell/icons/cat_gameports.png"
@@ -53,7 +53,7 @@ def main():
     rgba = image.tobytes("raw", "RGBA")
 
     surface = texcomp.RGBASurface(rgba, 64, 64, 64 * 4)
-    linear = texcomp.CompressBlocksBC3(surface)
+    linear = texcomp.compress_blocks_bc3(surface)
 
     if len(linear) != 4096:
         raise RuntimeError(f"DXT5 inesperado: {len(linear)} bytes")
