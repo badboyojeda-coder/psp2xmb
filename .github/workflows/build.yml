@@ -64,13 +64,17 @@ jobs:
           sed -n '630,660p' "$INC/paf/widget/core/widget.h"
           sed -n '980,1015p' "$INC/paf/widget/core/widget.h"
 
-      - name: Generate GAMEPORTS category texture
+      - name: Generate GAMEPORTS and PS STORE category textures
         run: |
           python3 -m pip install --break-system-packages Pillow numpy ispc-texcomp==1.0.1
           python3 tools/make_gameports_gxt.py
           test -f shell/rco/texture/cat_gameports.gxt
           test "$(stat -c%s shell/rco/texture/cat_gameports.gxt)" -eq 4160
           echo "GAMEPORTS GXT validated: 64x64 DXT5, 4160 bytes"
+          python3 tools/make_psstore_gxt.py
+          test -f shell/rco/texture/cat_psstore.gxt
+          test "$(stat -c%s shell/rco/texture/cat_psstore.gxt)" -eq 4160
+          echo "PS STORE GXT validated: 64x64 DXT5, 4160 bytes"
 
       - name: Build
         run: |
