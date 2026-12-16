@@ -6153,6 +6153,8 @@ static void hide_boot_notice(void) {
     }
 }
 
+static intrusive_ptr<graph::Surface> load_cached_mem(const char *cache_name);
+
 static void frame(void *arg) {
     (void)arg;
     hide_boot_notice();
