@@ -2912,6 +2912,9 @@ static intrusive_ptr<graph::Surface> *s_bg_original;
 static intrusive_ptr<graph::Surface> *s_wallpaper_surface;
 static int s_bg_original_captured;
 static int s_wallpaper_active;
+/* Wallpaper conversion is done by cache_thread, texture loading by frame. */
+static volatile int s_wallpaper_pending;
+static volatile int s_wallpaper_cache_result;
 static intrusive_ptr<graph::Surface> load_png_file(const char *path);
 
 static int wallpaper_surfaces_init(void) {
@@ -4198,6 +4201,8 @@ static void reset_all_settings(void) {
     }
     s_wallpaper_active = 0;
     s_wallpaper_name[0] = 0;
+    s_wallpaper_pending = 0;
+    s_wallpaper_cache_result = 0;
     update_background();
 
     save_settings_now();
@@ -4759,8 +4764,11 @@ static void opt_apply(void) {
 
         if (r == 0) {
             s_wallpaper_name[0] = 0;
+            s_wallpaper_pending = 0;
+            s_wallpaper_cache_result = 0;
             s_wallpaper_active = 0;
             *s_wallpaper_surface = intrusive_ptr<graph::Surface>();
+
             if (s_bg && s_bg_original && s_bg_original->get())
                 s_bg->SetTexture(*s_bg_original);
 
@@ -4768,27 +4776,15 @@ static void opt_apply(void) {
             update_background();
             xs_log("wallpaper: disabled; original XMB texture restored");
         } else if (s_wallpaper_opts && r - 1 < s_wallpaper_opt_n) {
-            char path[128];
-            sceClibSnprintf(path, sizeof path, WALLPAPER_DIR "%s",
-                            s_wallpaper_opts[r - 1]);
-
-            intrusive_ptr<graph::Surface> next = load_png_file(path);
-            if (!next.get()) {
-                xs_log("wallpaper: failed to load %s", path);
-                return; /* keep the current wallpaper and selector open */
-            }
-
-            *s_wallpaper_surface = next;
-            sceClibStrncpy(s_wallpaper_name, s_wallpaper_opts[r - 1], ICON_NAME);
+            sceClibStrncpy(s_wallpaper_name,
+                           s_wallpaper_opts[r - 1], ICON_NAME);
             s_wallpaper_name[ICON_NAME - 1] = 0;
-            s_wallpaper_active = 1;
 
-            if (s_bg)
-                s_bg->SetTexture(*s_wallpaper_surface);
+            s_wallpaper_cache_result = 0;
+            s_wallpaper_pending = 1;
 
             save_settings();
-            update_background();
-            xs_log("wallpaper: enabled %s", s_wallpaper_name);
+            xs_log("wallpaper: queued %s", s_wallpaper_name);
         }
 
         opt_close();
@@ -6167,6 +6163,8 @@ static void frame(void *arg) {
         boot_done = 1;
         uint64_t t0 = now_us();
         load_settings();
+        s_wallpaper_pending = s_wallpaper_name[0] ? 1 : 0;
+        s_wallpaper_cache_result = 0;
         read_button_assign();
         uint64_t t1 = now_us();
         scan_apps();
@@ -6422,6 +6420,33 @@ static void frame(void *arg) {
         s_cache_done = 0;
         start_cache_thread();
     }
+    if (s_wallpaper_pending && s_cache_done) {
+        s_cache_done = 0;
+        start_cache_thread();
+    }
+
+    if (s_wallpaper_cache_result && s_bg && wallpaper_surfaces_init()) {
+        int result = s_wallpaper_cache_result;
+        s_wallpaper_cache_result = 0;
+
+        if (result > 0) {
+            intrusive_ptr<graph::Surface> next =
+                load_cached("wallpaper.png");
+
+            if (next.get()) {
+                *s_wallpaper_surface = next;
+                s_bg->SetTexture(*s_wallpaper_surface);
+                s_wallpaper_active = 1;
+                update_background();
+                xs_log("wallpaper: applied %s", s_wallpaper_name);
+            } else {
+                xs_log("wallpaper: converted PNG could not be loaded");
+            }
+        } else {
+            xs_log("wallpaper: conversion failed; previous background kept");
+        }
+    }
+
     if (s_ovr_refresh >= 0 && s_cache_done && s_icon_surf) { /* its new icon and card are made: drop the old one */
         for (int i = 0; i < ICON_CACHE; i++)
             if (s_icon_app[i] == s_ovr_refresh) s_icon_surf[i] = intrusive_ptr<graph::Surface>(), s_icon_app[i] = -1;
@@ -7184,6 +7209,39 @@ static int cache_thread(SceSize, void *) {
     cache_wipe_if_old();
     int picked = s_ovr_app >= 0;
     ovr_apply();
+
+    /* Convert the selected wallpaper before the cached-apps early exit. */
+    if (s_wallpaper_pending) {
+        char wp_name[ICON_NAME] = {0};
+        s_wallpaper_pending = 0;
+
+        sceClibStrncpy(wp_name, s_wallpaper_name, ICON_NAME);
+        wp_name[ICON_NAME - 1] = 0;
+
+        if (wp_name[0]) {
+            char wp_path[128];
+            sceClibSnprintf(wp_path, sizeof wp_path,
+                            WALLPAPER_DIR "%s", wp_name);
+
+            /* convert_to_cache skips existing files, so remove stale copies. */
+            sceIoRemove(CACHE_DIR "wallpaper.png");
+            sceIoRemove(CACHE_DIR "wallpaper.gxt");
+
+            s_convert_round = 0;
+            int wp_ok = convert_to_cache(wp_path, "wallpaper.png", 2);
+            s_convert_round = 0;
+
+            if (sceClibStrcmp(wp_name, s_wallpaper_name) == 0) {
+                s_wallpaper_cache_result = wp_ok ? 1 : -1;
+                xs_log("wallpaper: conversion %s (%s)",
+                       wp_ok ? "ready" : "failed", wp_name);
+            } else if (s_wallpaper_name[0]) {
+                /* A newer selection arrived while this file was converting. */
+                s_wallpaper_pending = 1;
+            }
+        }
+    }
+
     if (!picked && cache_done_load()) {
         s_cache_skipped = 1;
         s_cache_gen++;
@@ -7410,20 +7468,13 @@ static void open_page(void) {
                 s_bg_original_captured = 1;
         }
 
-        if (s_wallpaper_name[0] && !s_wallpaper_surface->get()) {
-            char path[128];
-            sceClibSnprintf(path, sizeof path, WALLPAPER_DIR "%s",
-                            s_wallpaper_name);
-            *s_wallpaper_surface = load_png_file(path);
-            s_wallpaper_active = s_wallpaper_surface->get() ? 1 : 0;
-            if (!s_wallpaper_active)
-                xs_log("wallpaper: saved PNG unavailable: %s", path);
-        }
-
-        if (s_wallpaper_surface->get())
+        if (s_wallpaper_surface->get()) {
             s_bg->SetTexture(*s_wallpaper_surface);
-        else if (s_bg_original && s_bg_original->get())
+            s_wallpaper_active = 1;
+        } else if (s_bg_original && s_bg_original->get()) {
             s_bg->SetTexture(*s_bg_original);
+            s_wallpaper_active = 0;
+        }
     }
     s_glow = s_page->FindChild("xmb_focus_glow");
     s_root = s_page->FindChild("xmb_root");
