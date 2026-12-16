@@ -6431,7 +6431,7 @@ static void frame(void *arg) {
 
         if (result > 0) {
             intrusive_ptr<graph::Surface> next =
-                load_cached("wallpaper.png");
+                load_cached_mem("wallpaper.png");
 
             if (next.get()) {
                 *s_wallpaper_surface = next;
@@ -6703,6 +6703,18 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
     char cache[96];
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
     return load_png_file(cache);
+}
+
+/* Wallpaper: load the converted PNG through paf MemFile. */
+static intrusive_ptr<graph::Surface> load_cached_mem(const char *cache_name) {
+    char cache[96];
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
+    int size = 0;
+    uint8_t *buf = read_whole(cache, &size, 8 * 1024 * 1024);
+    if (!buf) return intrusive_ptr<graph::Surface>();
+    intrusive_ptr<graph::Surface> surf = load_png_mem(buf, size);
+    sce_paf_free(buf);
+    return surf;
 }
 
 /* ---------- LiveArea Start cards (Icon style test) ----------
