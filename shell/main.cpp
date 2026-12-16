@@ -2908,11 +2908,27 @@ static void layout_bar(void) {
 
 static ui::Widget *s_bg;
 static intrusive_ptr<graph::Surface> *s_bg_surf;
-static intrusive_ptr<graph::Surface> s_bg_original;
-static intrusive_ptr<graph::Surface> s_wallpaper_surface;
+static intrusive_ptr<graph::Surface> *s_bg_original;
+static intrusive_ptr<graph::Surface> *s_wallpaper_surface;
 static int s_bg_original_captured;
 static int s_wallpaper_active;
 static intrusive_ptr<graph::Surface> load_png_file(const char *path);
+
+static int wallpaper_surfaces_init(void) {
+    if (!s_bg_original) {
+        s_bg_original = (intrusive_ptr<graph::Surface> *)
+            sce_paf_malloc(sizeof *s_bg_original);
+        if (s_bg_original)
+            sce_paf_memset(s_bg_original, 0, sizeof *s_bg_original);
+    }
+    if (!s_wallpaper_surface) {
+        s_wallpaper_surface = (intrusive_ptr<graph::Surface> *)
+            sce_paf_malloc(sizeof *s_wallpaper_surface);
+        if (s_wallpaper_surface)
+            sce_paf_memset(s_wallpaper_surface, 0, sizeof *s_wallpaper_surface);
+    }
+    return s_bg_original && s_wallpaper_surface;
+}
 static int s_bg_app = -1;     /* app whose picture is on s_bg */
 static float s_bg_alpha, s_bg_drawn = -1.0f;
 static int wallpaper_name_valid(const char *name) {
@@ -4173,11 +4189,15 @@ static void reset_all_settings(void) {
     sce_paf_memset(s_cat_hidden, 0, sizeof s_cat_hidden);
     for (int c = 0; c < NCAT; c++) s_cat_rank[c] = (uint8_t)c;
     /* Reset custom wallpaper and restore the original XMB background. */
-    if (s_bg && s_bg_original.get())
-        s_bg->SetTexture(s_bg_original);
+    if (wallpaper_surfaces_init()) {
+        if (s_bg && s_bg_original->get())
+            s_bg->SetTexture(*s_bg_original);
+        *s_wallpaper_surface = intrusive_ptr<graph::Surface>();
+    } else {
+        xs_log("wallpaper: reset could not allocate texture memory");
+    }
     s_wallpaper_active = 0;
     s_wallpaper_name[0] = 0;
-    s_wallpaper_surface = intrusive_ptr<graph::Surface>();
     update_background();
 
     save_settings_now();
@@ -4731,14 +4751,18 @@ static void opt_apply(void) {
         return;
     }
     case OPT_WALLPAPER: {
+        if (!wallpaper_surfaces_init()) {
+            xs_log("wallpaper: texture memory allocation failed");
+            return;
+        }
         if (r > 0 && !s_wallpaper_opt_n) return;
 
         if (r == 0) {
             s_wallpaper_name[0] = 0;
             s_wallpaper_active = 0;
-            s_wallpaper_surface = intrusive_ptr<graph::Surface>();
-            if (s_bg && s_bg_original.get())
-                s_bg->SetTexture(s_bg_original);
+            *s_wallpaper_surface = intrusive_ptr<graph::Surface>();
+            if (s_bg && s_bg_original && s_bg_original->get())
+                s_bg->SetTexture(*s_bg_original);
 
             save_settings();
             update_background();
@@ -4754,13 +4778,13 @@ static void opt_apply(void) {
                 return; /* keep the current wallpaper and selector open */
             }
 
-            s_wallpaper_surface = next;
+            *s_wallpaper_surface = next;
             sceClibStrncpy(s_wallpaper_name, s_wallpaper_opts[r - 1], ICON_NAME);
             s_wallpaper_name[ICON_NAME - 1] = 0;
             s_wallpaper_active = 1;
 
             if (s_bg)
-                s_bg->SetTexture(s_wallpaper_surface);
+                s_bg->SetTexture(*s_wallpaper_surface);
 
             save_settings();
             update_background();
@@ -7379,27 +7403,27 @@ static void open_page(void) {
     }
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
-    if (s_bg) {
+    if (s_bg && wallpaper_surfaces_init()) {
         if (!s_bg_original_captured) {
-            s_bg->GetTexture(s_bg_original);
-            if (s_bg_original.get())
+            s_bg->GetTexture(*s_bg_original);
+            if (s_bg_original && s_bg_original->get())
                 s_bg_original_captured = 1;
         }
 
-        if (s_wallpaper_name[0] && !s_wallpaper_surface.get()) {
+        if (s_wallpaper_name[0] && !s_wallpaper_surface->get()) {
             char path[128];
             sceClibSnprintf(path, sizeof path, WALLPAPER_DIR "%s",
                             s_wallpaper_name);
-            s_wallpaper_surface = load_png_file(path);
-            s_wallpaper_active = s_wallpaper_surface.get() ? 1 : 0;
+            *s_wallpaper_surface = load_png_file(path);
+            s_wallpaper_active = s_wallpaper_surface->get() ? 1 : 0;
             if (!s_wallpaper_active)
                 xs_log("wallpaper: saved PNG unavailable: %s", path);
         }
 
-        if (s_wallpaper_surface.get())
-            s_bg->SetTexture(s_wallpaper_surface);
-        else if (s_bg_original.get())
-            s_bg->SetTexture(s_bg_original);
+        if (s_wallpaper_surface->get())
+            s_bg->SetTexture(*s_wallpaper_surface);
+        else if (s_bg_original && s_bg_original->get())
+            s_bg->SetTexture(*s_bg_original);
     }
     s_glow = s_page->FindChild("xmb_focus_glow");
     s_root = s_page->FindChild("xmb_root");
