@@ -442,7 +442,7 @@ static void load_theme_icons(void);
 static void cat_hd_update(void);
 static void glow_update(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
-#define CFG_ROWS 26 /* + Notifications (25) */ /* + Icon style (24) */ /* + X button (23) */ /* + OLED care (22) */ /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
+#define CFG_ROWS 27 /* + Wallpaper (26), Notifications (25) */ /* + Icon style (24) */ /* + X button (23) */ /* + OLED care (22) */ /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 30 /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
 #define EMU_LEN 24 /* "@mednafen_pce_fast" (Emu4Vita++ core) + NUL */
 /* with ROMs shown, one "<console> emulator" row per console follows */
@@ -1067,14 +1067,14 @@ static int cfg_reset_row(void) { return cfg_rows() - 1; }
 enum { G_THEME, G_CATS, G_DISPLAY, G_SOUND, G_ROMS, NGROUPS };
 static const wchar_t *const k_grp_name[NGROUPS] = {L"Theme", L"Categories", L"Display", L"Sound", L"ROMs & Emulators"};
 static int cfg_group_rows(int g, short *out) {
-    static const signed char rows[NGROUPS][8] = {
+    static const signed char rows[NGROUPS][10] = {
         {1, 20, -1},          /* Wave colour, Icons (Wave on/off removed: user, test10, it never worked) */
         {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
-        {10, 19, 12, 13, 23, 24, 22, 21}, /* Sort, Game info line, Battery, Idle dim, X button, Icon style, OLED care, Debug log */
+        {10, 19, 12, 13, 23, 24, 22, 21, 26, -1}, /* Display + Wallpaper */
         {9, 11, -1},          /* Sounds, Volume */
         {15, -1}};            /* ROMs, then one emulator row per console */
     int n = 0;
-    for (int i = 0; i < 8 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
+    for (int i = 0; i < 10 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
     if (g == G_ROMS && s_roms_on) {
         int any = 0;
         for (int c = 0; c < ROM_CONSOLES; c++) any |= s_rom_seen[c] > 0;
@@ -1131,8 +1131,12 @@ static void save_settings(void);
 static char (*s_emu_opts)[EMU_LEN];
 #define ICON_OPTS 32
 #define ICON_NAME 48
+#define WALLPAPER_DIR "ux0:data/psp2xmb/wallpaper/"
 static char (*s_icon_opts)[ICON_NAME]; /* Change Icon: the PNGs in CUSTOM_DIR, while the panel is open */
 static int s_icon_opt_n;
+static char s_wallpaper_name[ICON_NAME];
+static char (*s_wallpaper_opts)[ICON_NAME];
+static int s_wallpaper_opt_n;
 static int s_emu_n, s_emu_console;
 static short *s_sel_opts; /* the Select button list while it is open (paf heap) */
 static int s_sel_n;
@@ -2904,8 +2908,24 @@ static void layout_bar(void) {
 
 static ui::Widget *s_bg;
 static intrusive_ptr<graph::Surface> *s_bg_surf;
+static intrusive_ptr<graph::Surface> s_bg_original;
+static intrusive_ptr<graph::Surface> s_wallpaper_surface;
+static int s_bg_original_captured;
+static int s_wallpaper_active;
+static intrusive_ptr<graph::Surface> load_png_file(const char *path);
 static int s_bg_app = -1;     /* app whose picture is on s_bg */
 static float s_bg_alpha, s_bg_drawn = -1.0f;
+static int wallpaper_name_valid(const char *name) {
+    int n = sceClibStrnlen(name, ICON_NAME);
+    if (n < 5 || n >= ICON_NAME || name[0] == '.') return 0;
+    for (int i = 0; i < n; i++) {
+        if (name[i] == '/' || name[i] == '\\' || name[i] == ':') return 0;
+        if (name[i] == '.' && i + 1 < n && name[i + 1] == '.') return 0;
+    }
+    const char *x = name + n - 4;
+    return x[0] == '.' && (x[1] | 32) == 'p' &&
+           (x[2] | 32) == 'n' && (x[3] | 32) == 'g';
+}
 static int s_rest_frames;     /* frames the selection has not moved */
 static int s_bg_wait_gen = -1, s_bg_wait_app = -1;
 
@@ -2992,7 +3012,7 @@ static void update_background(void) {
     if (!s_bg) return;
     /* backgrounds parked for now (480x272 didn't show; 240x136 too blurry) */
     int want = -1;
-    float target = want >= 0 && want == s_bg_app ? 0.85f : 0.0f;
+    float target = s_wallpaper_active ? 0.85f : (want >= 0 && want == s_bg_app ? 0.85f : 0.0f);
     /* new picture only once the old one has faded out; one try per app */
     if (want >= 0 && want != s_bg_app && s_bg_alpha < 0.02f && (s_bg_wait_gen != s_cache_gen || s_bg_wait_app != want)) {
         s_bg_wait_app = want;
@@ -3063,7 +3083,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET, OPT_SHOWHIDE, OPT_UCAT_ICON, OPT_UCAT_APPS, OPT_APP_ICON };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET, OPT_SHOWHIDE, OPT_UCAT_ICON, OPT_UCAT_APPS, OPT_APP_ICON, OPT_WALLPAPER };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE, A_DEL_CAT, A_LIVEAREA, A_ICON };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -3197,6 +3217,7 @@ static void save_settings_now(void) {
     if (s_select_act) n += sceClibSnprintf(b + n, sizeof b - n, "select %s\n", s_select_act);
     for (int c = 0; c < ROM_CONSOLES; c++)
         if (s_emu[c][0]) n += sceClibSnprintf(b + n, sizeof b - n, "emu %d %s\n", c, s_emu[c]);
+    n += sceClibSnprintf(b + n, sizeof b - n, "wallpaper %s\n", s_wallpaper_name[0] ? s_wallpaper_name : "off");
     n += sceClibSnprintf(b + n, sizeof b - n, "order ");
     for (int r = 0; r < NCAT; r++) b[n++] = (char)('0' + cat_at_rank(r));
     b[n++] = '\n';
@@ -3376,6 +3397,19 @@ static void load_settings(void) {
                 char e = l[5 + n];
                 if (!k[n] && (e == '\n' || e == '\r' || e == ' ' || !e)) s_wave_preset = i;
             }
+    for (char *l = b; *l; l++) {
+        if (sceClibStrncmp(l, "wallpaper ", 10) != 0) continue;
+        char name[ICON_NAME] = {0};
+        int n = 0;
+        while (l[10 + n] && l[10 + n] != '\n' && l[10 + n] != '\r' && n < ICON_NAME - 1) {
+            name[n] = l[10 + n];
+            n++;
+        }
+        name[n] = 0;
+        if (sceClibStrcmp(name, "off") == 0) s_wallpaper_name[0] = 0;
+        else if (wallpaper_name_valid(name)) sceClibStrncpy(s_wallpaper_name, name, ICON_NAME);
+        break;
+    }
 }
 
 static int hidden_count(void) {
@@ -3443,6 +3477,7 @@ static int opt_count(void) {
     case OPT_NAME: return 6;
     case OPT_EMU: return s_emu_opts ? s_emu_n : 0;
     case OPT_APP_ICON: return 1 + (s_icon_opt_n ? s_icon_opt_n : 1);
+    case OPT_WALLPAPER: return 1 + (s_wallpaper_opt_n ? s_wallpaper_opt_n : 1);
     }
     return 0;
 }
@@ -3521,6 +3556,10 @@ static void cfg_line(int r, wchar_t *line) {
     }
     if (r == 25) {
         w_copy(line, 64, L"Notifications & Downloads");
+        return;
+    }
+    if (r == 26) {
+        w_copy(line, 64, L"Wallpaper");
         return;
     }
     if (r >= CFG_ROWS) {
@@ -3737,6 +3776,12 @@ static void opt_line(int r, wchar_t *line) {
         else if (!s_icon_opt_n) w_copy(line, 64, L"No PNGs in ux0:data/psp2xmb/custom");
         else if (s_icon_opts && r - 1 < s_icon_opt_n) w_copy(line, 64, L""), w_cat_ascii(line, 64, s_icon_opts[r - 1]);
         break;
+    case OPT_WALLPAPER:
+        if (r == 0) w_copy(line, 64, L"Off");
+        else if (!s_wallpaper_opt_n) w_copy(line, 64, L"No PNGs in wallpaper folder");
+        else if (s_wallpaper_opts && r - 1 < s_wallpaper_opt_n)
+            w_copy(line, 64, L""), w_cat_ascii(line, 64, s_wallpaper_opts[r - 1]);
+        break;
     case OPT_EMU: {
         if (!s_emu_opts || r >= s_emu_n) break;
         char b[40];
@@ -3820,6 +3865,8 @@ static void opt_draw(void) {
             s_opt_title->SetString(paf::wstring(t));
         } else if (s_opt_mode == OPT_APP_ICON) {
             s_opt_title->SetString(paf::wstring(L"Change Icon"));
+        } else if (s_opt_mode == OPT_WALLPAPER) {
+            s_opt_title->SetString(paf::wstring(L"Wallpaper"));
         } else if (s_opt_mode == OPT_EMU) { /* the console the list is for */
             wchar_t t[48];
             w_copy(t, 48, L"");
@@ -3978,7 +4025,55 @@ static void opt_close(void) {
     opt_draw();
     if (s_emu_opts) sce_paf_free(s_emu_opts), s_emu_opts = NULL, s_emu_n = 0;
     if (s_icon_opts) sce_paf_free(s_icon_opts), s_icon_opts = NULL, s_icon_opt_n = 0;
+    if (s_wallpaper_opts) sce_paf_free(s_wallpaper_opts), s_wallpaper_opts = NULL, s_wallpaper_opt_n = 0;
     if (s_sel_opts) sce_paf_free(s_sel_opts), s_sel_opts = NULL, s_sel_n = 0;
+}
+
+/* X on Display > Wallpaper: list PNG files, sorted by name. */
+static void wallpaper_open(void) {
+    if (s_wallpaper_opts)
+        sce_paf_free(s_wallpaper_opts), s_wallpaper_opts = NULL;
+
+    s_wallpaper_opts = (char (*)[ICON_NAME])sce_paf_malloc(ICON_OPTS * ICON_NAME);
+    s_wallpaper_opt_n = 0;
+
+    sceIoMkdir(WALLPAPER_DIR, 0777);
+    SceUID d = s_wallpaper_opts ? sceIoDopen(WALLPAPER_DIR) : -1;
+
+    if (d >= 0) {
+        SceIoDirent e;
+        for (;;) {
+            sce_paf_memset(&e, 0, sizeof e);
+            if (sceIoDread(d, &e) <= 0 || s_wallpaper_opt_n >= ICON_OPTS)
+                break;
+            if (SCE_S_ISDIR(e.d_stat.st_mode) || !wallpaper_name_valid(e.d_name))
+                continue;
+
+            int j = s_wallpaper_opt_n++;
+            while (j > 0 && sceClibStrcmp(e.d_name, s_wallpaper_opts[j - 1]) < 0) {
+                sceClibMemcpy(s_wallpaper_opts[j], s_wallpaper_opts[j - 1], ICON_NAME);
+                j--;
+            }
+            sceClibStrncpy(s_wallpaper_opts[j], e.d_name, ICON_NAME);
+            s_wallpaper_opts[j][ICON_NAME - 1] = 0;
+        }
+        sceIoDclose(d);
+    }
+
+    s_opt_sel = 0;
+    if (s_wallpaper_name[0]) {
+        for (int k = 0; k < s_wallpaper_opt_n; k++) {
+            if (!sceClibStrncmp(s_wallpaper_opts[k], s_wallpaper_name, ICON_NAME)) {
+                s_opt_sel = k + 1;
+                break;
+            }
+        }
+    }
+
+    opt_set_mode(OPT_WALLPAPER);
+    xs_log("wallpaper: %d PNGs in %s; selected %s",
+           s_wallpaper_opt_n, WALLPAPER_DIR,
+           s_wallpaper_name[0] ? s_wallpaper_name : "off");
 }
 
 /* Triangle > Change Icon: the PNGs in CUSTOM_DIR by name (one directory read,
@@ -4077,6 +4172,14 @@ static void reset_all_settings(void) {
     sce_paf_memset(s_emu, 0, sizeof s_emu);
     sce_paf_memset(s_cat_hidden, 0, sizeof s_cat_hidden);
     for (int c = 0; c < NCAT; c++) s_cat_rank[c] = (uint8_t)c;
+    /* Reset custom wallpaper and restore the original XMB background. */
+    if (s_bg && s_bg_original.get())
+        s_bg->SetTexture(s_bg_original);
+    s_wallpaper_active = 0;
+    s_wallpaper_name[0] = 0;
+    s_wallpaper_surface = intrusive_ptr<graph::Surface>();
+    update_background();
+
     save_settings_now();
     s_wave_applied = wave_apply(s_wave_preset, 0.4f);
     if (roms) s_roms_rescan = 1; /* ROMs leave the lists */
@@ -4090,6 +4193,11 @@ static void notif_open(const char *why);
 static void cfg_activate(int r) {
     if (r == 25) { /* Notifications & Downloads: Sony's status bar back, its panel a tap away; O returns */
         notif_open("XMB Settings > Notifications & Downloads");
+        return;
+    }
+    if (r == 26) {
+        s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+        wallpaper_open();
         return;
     }
     if (r >= CFG_GROUP0) { /* a group: its list, in place */
@@ -4620,6 +4728,46 @@ static void opt_apply(void) {
         lists_changed();
         xs_log("custom category %d: %s %s", c, s_apps[i].id, s_apps[i].cat == c ? "added" : "taken out");
         opt_draw();
+        return;
+    }
+    case OPT_WALLPAPER: {
+        if (r > 0 && !s_wallpaper_opt_n) return;
+
+        if (r == 0) {
+            s_wallpaper_name[0] = 0;
+            s_wallpaper_active = 0;
+            s_wallpaper_surface = intrusive_ptr<graph::Surface>();
+            if (s_bg && s_bg_original.get())
+                s_bg->SetTexture(s_bg_original);
+
+            save_settings();
+            update_background();
+            xs_log("wallpaper: disabled; original XMB texture restored");
+        } else if (s_wallpaper_opts && r - 1 < s_wallpaper_opt_n) {
+            char path[128];
+            sceClibSnprintf(path, sizeof path, WALLPAPER_DIR "%s",
+                            s_wallpaper_opts[r - 1]);
+
+            intrusive_ptr<graph::Surface> next = load_png_file(path);
+            if (!next.get()) {
+                xs_log("wallpaper: failed to load %s", path);
+                return; /* keep the current wallpaper and selector open */
+            }
+
+            s_wallpaper_surface = next;
+            sceClibStrncpy(s_wallpaper_name, s_wallpaper_opts[r - 1], ICON_NAME);
+            s_wallpaper_name[ICON_NAME - 1] = 0;
+            s_wallpaper_active = 1;
+
+            if (s_bg)
+                s_bg->SetTexture(s_wallpaper_surface);
+
+            save_settings();
+            update_background();
+            xs_log("wallpaper: enabled %s", s_wallpaper_name);
+        }
+
+        opt_close();
         return;
     }
     case OPT_APP_ICON:
@@ -7231,6 +7379,28 @@ static void open_page(void) {
     }
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
+    if (s_bg) {
+        if (!s_bg_original_captured) {
+            s_bg->GetTexture(s_bg_original);
+            if (s_bg_original.get())
+                s_bg_original_captured = 1;
+        }
+
+        if (s_wallpaper_name[0] && !s_wallpaper_surface.get()) {
+            char path[128];
+            sceClibSnprintf(path, sizeof path, WALLPAPER_DIR "%s",
+                            s_wallpaper_name);
+            s_wallpaper_surface = load_png_file(path);
+            s_wallpaper_active = s_wallpaper_surface.get() ? 1 : 0;
+            if (!s_wallpaper_active)
+                xs_log("wallpaper: saved PNG unavailable: %s", path);
+        }
+
+        if (s_wallpaper_surface.get())
+            s_bg->SetTexture(s_wallpaper_surface);
+        else if (s_bg_original.get())
+            s_bg->SetTexture(s_bg_original);
+    }
     s_glow = s_page->FindChild("xmb_focus_glow");
     s_root = s_page->FindChild("xmb_root");
     s_sub = (ui::Text *)s_page->FindChild("xmb_item_sub");
