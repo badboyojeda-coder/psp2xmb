@@ -75,7 +75,7 @@ static void to_rgba(const Info &in, const uint8_t *row, int x, uint8_t *px) {
     }
 }
 
-uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, int shrink) {
+uint8_t *png_decode_rgba(uint8_t *data, int len, int *w_out, int *h_out, int shrink) {
     static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     if (len < 33 || sceClibMemcmp(data, sig, 8) != 0) return NULL;
     Info in;
@@ -100,8 +100,18 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
         }
         p += 12 + (int)n;
     }
+    if (idat_total <= 0) return NULL;
     static const int chans[7] = {1, 0, 3, 1, 2, 0, 4};
-    if (in.w <= 0 || in.h <= 0 || in.w > 4096 || in.h > 4096 || in.ctype > 6 || !chans[in.ctype] && in.ctype != 0) return NULL;
+    if (in.w <= 0 || in.h <= 0 || in.w > 4096 || in.h > 4096 || in.ctype > 6 || (!chans[in.ctype] && in.ctype != 0) || interlace > 1) return NULL;
+    int depth_ok = 0;
+    switch (in.ctype) {
+        case 0: depth_ok = in.depth == 1 || in.depth == 2 || in.depth == 4 || in.depth == 8 || in.depth == 16; break;
+        case 2: depth_ok = in.depth == 8 || in.depth == 16; break;
+        case 3: depth_ok = in.depth == 1 || in.depth == 2 || in.depth == 4 || in.depth == 8; break;
+        case 4:
+        case 6: depth_ok = in.depth == 8 || in.depth == 16; break;
+    }
+    if (!depth_ok) return NULL;
     in.channels = chans[in.ctype];
     int bits = in.channels * in.depth;
     int bpp = bits < 8 ? 1 : bits / 8;
@@ -116,26 +126,29 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
         int ph = interlace ? (in.h - ay[ps] + dy[ps] - 1) / dy[ps] : in.h;
         if (pw > 0 && ph > 0) raw_size += ph * (1 + (pw * bits + 7) / 8);
     }
+    if (raw_size <= 0) return NULL;
 
     int f = shrink > 1 ? shrink : 1; /* keep every f-th pixel */
     int ow = in.w / f, oh = in.h / f;
     if (ow < 1 || oh < 1) return NULL; /* before any allocation: nothing to free */
-    uint8_t *z = (uint8_t *)sce_paf_malloc(idat_total);
     uint8_t *raw = (uint8_t *)sce_paf_malloc(raw_size);
     uint8_t *out = (uint8_t *)sce_paf_malloc(ow * oh * 4);
-    xs_heap_sample(); /* the decode's peak: file, packed data, every row and the pixels at once */
-    if (!z || !raw || !out) goto fail;
+    xs_heap_sample(); /* input PNG is compacted in place: no second IDAT buffer */
+    if (!raw || !out) goto fail;
     {
         int zp = 0;
         for (int p = 8; p + 12 <= len;) {
             uint32_t n = be32(data + p);
             if (!sceClibMemcmp(data + p + 4, "IDAT", 4)) {
-                sceClibMemcpy(z + zp, data + p + 8, n);
+                uint8_t *dst = data + zp;
+                const uint8_t *src = data + p + 8;
+                for (uint32_t i = 0; i < n; i++) dst[i] = src[i];
                 zp += (int)n;
             }
             p += 12 + (int)n;
         }
-        int r = compress::Decompress(raw, raw_size, z, idat_total, compress::DecompressType_Zlib);
+        if (zp != idat_total) goto fail;
+        int r = compress::Decompress(raw, raw_size, data, idat_total, compress::DecompressType_Zlib);
         if (r < 0) goto fail;
     }
     if (!interlace && f > 1) {
@@ -199,13 +212,11 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
             }
         }
     }
-    sce_paf_free(z);
     sce_paf_free(raw);
     *w_out = ow;
     *h_out = oh;
     return out;
 fail:
-    if (z) sce_paf_free(z);
     if (raw) sce_paf_free(raw);
     if (out) sce_paf_free(out);
     return NULL;
